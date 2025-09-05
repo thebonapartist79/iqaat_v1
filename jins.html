@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Jins Blocks Composer</title>
+<style>
+  body{margin:0;font-family:system-ui,Segoe UI,Roboto,Inter,sans-serif;background:#0f1115;color:#e8eaf0}
+  header{padding:16px 20px;border-bottom:1px solid #293042;background:#131722;position:sticky;top:0}
+  h1{margin:0;font-size:18px}
+  .wrap{max-width:1100px;margin:18px auto;padding:0 16px 64px}
+  .panel{background:#171a21;border:1px solid #2b3244;border-radius:12px;padding:14px;margin-bottom:14px}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0}
+  select,input,button{border-radius:8px;border:1px solid #2b3244;background:#0d1017;color:#e8eaf0;padding:8px 10px}
+  button{background:#44c0ff;color:#00101a;border:0;font-weight:600;cursor:pointer}
+  button.secondary{background:#2a3344;color:#e8eaf0}
+  .timeline{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .block{padding:8px 10px;border:1px solid #2b3244;border-radius:8px;background:#10141e}
+  .block .meta{font-size:12px;color:#9aa2b2}
+  .badge{font-size:11px;border:1px solid #2b3244;border-radius:999px;padding:2px 8px;margin-left:6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Jins Blocks Composer</h1>
+  <div style="margin-top:6px;font-size:12px;color:#9aa2b2">Chain **jins** cells onto an **iqaʿ** grid; hear it with tonic+ghammaz drone.</div>
+</header>
+
+<div class="wrap">
+  <div class="panel">
+    <div class="row">
+      <a href="index.html"><button class="secondary">← Back to Metronome</button></a>
+      <button id="playBtn">Play</button>
+      <button id="stopBtn" class="secondary">Stop</button>
+      <label>BPM <input id="bpm" type="number" value="92" min="20" max="220"></label>
+    </div>
+    <div class="row">
+      <label>Maqām
+        <select id="maqam">
+          <option>Rast</option><option>Bayati</option><option>Hijaz</option>
+          <option>Nahawand</option><option>Kurd</option>
+        </select>
+      </label>
+      <label>Tonic
+        <select id="tonic"></select>
+      </label>
+      <label>Drone <input type="checkbox" id="drone" checked></label>
+      <label>Ostinato <input type="checkbox" id="osti"></label>
+      <label>Volume <input type="range" id="vol" min="0" max="1" step="0.01" value="0.6"></label>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin:0 0 8px">Iqaʿ Grid</h3>
+    <div class="row">
+      <label>Iqaʿ
+        <select id="iqaa"></select>
+      </label>
+      <span class="badge" id="meterBadge"></span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin:0 0 8px">Add Jins Block</h3>
+    <div class="row">
+      <label>Jins
+        <select id="jins">
+          <option>Rast</option><option>Bayati</option><option>Hijaz</option>
+          <option>Nahawand</option><option>Kurd</option>
+        </select>
+      </label>
+      <label>Start on degree
+        <select id="deg">
+          <option value="1">1 (tonic)</option>
+          <option value="4">4 (ghammaz family)</option>
+          <option value="5">5 (ghammaz family)</option>
+        </select>
+      </label>
+      <label>Length (bars)
+        <select id="bars"><option>1</option><option selected>2</option><option>4</option></select>
+      </label>
+      <label>Motif
+        <select id="motif"></select>
+      </label>
+      <button id="addBlock">Add to Timeline</button>
+      <button id="popBlock" class="secondary">Remove Last</button>
+    </div>
+    <div class="timeline" id="timeline"></div>
+  </div>
+
+  <div class="panel" style="font-size:12px;color:#9aa2b2">
+    Tip: **Rast/Nahāwand** typically use degree **5** as the second‑jins start; **Bayātī/Hijāz/Kurd** use **4**. The drone reflects this by sounding **tonic + ghammaz**, so maqām changes are audible. :contentReference[oaicite:1]{index=1}
+  </div>
+</div>
+
+<script>
+(() => {
+  // ---------- Tone helpers ----------
+  const TONICS = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+  const maqamSel = document.getElementById('maqam');
+  const tonicSel = document.getElementById('tonic');
+  TONICS.forEach(n=>{ const o=document.createElement('option'); o.textContent=n; tonicSel.appendChild(o); });
+  tonicSel.value='D';
+
+  // Maqam lower-jins cents & ghammaz-degree for drone
+  const MAQAM = {
+    'Rast':   { cents:[0,200,350,500,700,900,1050,1200], ghammaz:5 },
+    'Bayati': { cents:[0,150,300,500,700,1000,1100,1200], ghammaz:4 },
+    'Hijaz':  { cents:[0,100,400,500,700,800,1100,1200],  ghammaz:4 },
+    'Nahawand':{cents:[0,200,300,500,700,800,1000,1200],  ghammaz:5 },
+    'Kurd':   { cents:[0,100,300,500,700,800,1000,1200],  ghammaz:4 }
+  };
+  function midiToFreq(m){ return 440*Math.pow(2,(m-69)/12); }
+  function centsToRatio(c){ return Math.pow(2,c/1200); }
+  function noteToMidi(n){ const map={'C':0,'C#':1,'Db':1,'D':2,'D#':3,'Eb':3,'E':4,'F':5,'F#':6,'Gb':6,'G':7,'G#':8,'Ab':8,'A':9,'A#':10,'Bb':10,'B':11}; return 60+(map[n]??0); } // C4 base
+
+  // ---------- Iqaa data ----------
+  const IQAAT = [
+    {id:'maqsum', name:'Maqsūm', meter:'4/4', pulses:8, groups:[4,4], pattern:['D','T','-','T','D','-','T','-']},
+    {id:'saidi', name:'Sa‘īdī', meter:'4/4', pulses:8, groups:[4,4], pattern:['D','T','-','D','D','-','T','-']},
+    {id:'baladi', name:'Baladī', meter:'4/4', pulses:8, groups:[4,4], pattern:['D','D','-','T','D','-','T','-']},
+    {id:'wahda', name:'Wahda', meter:'4/4', pulses:8, groups:[4,4], pattern:['D','-','-','T','-','-','T','-']},
+    {id:'malfuf', name:'Malfūf', meter:'2/4', pulses:4, groups:[2,2], pattern:['D','T','T','-']},
+    {id:'ayyub',  name:'Ayyūb',  meter:'2/4', pulses:4, groups:[2,2], pattern:['D','-','D','T']},
+    {id:'masmudi_k', name:'Masmūdī Kabīr', meter:'8/4', pulses:16, groups:[8,8],
+     pattern:['D','-','D','-','-','-','T','-','D','-','-','-','T','-','T','-']},
+    {id:'cift', name:'Çiftetelli', meter:'8/4', pulses:16, groups:[8,8],
+     pattern:['D','-','T','-','T','-','T','-','D','-','D','-','T','-','-','-']},
+    {id:'samai', name:'Samā‘ī Thaqīl', meter:'10/8', pulses:10, groups:[3,2,2,3],
+     pattern:['D','-','-','T','-','D','D','T','-','-']}
+  ];
+  const iqaaSel = document.getElementById('iqaa');
+  const meterBadge = document.getElementById('meterBadge');
+  IQAAT.forEach((q,i)=>{ const o=document.createElement('option'); o.value=i; o.textContent=`${q.name} (${q.meter})`; iqaaSel.appendChild(o); });
+  iqaaSel.addEventListener('change', ()=>{ const q=IQAAT[parseInt(iqaaSel.value)]; meterBadge.textContent = `${q.pulses} pulses — ${q.groups.join('+')}`; });
+  iqaaSel.value=0; iqaaSel.dispatchEvent(new Event('change'));
+
+  // ---------- Jins motifs ----------
+  // simple, conservative lower-jins cells. Each as degrees 1..4 relative to chosen start degree.
+  const MOTIFS = {
+    Rast:    [[1,2,3,2,1,2,4,3],[1,3,2,1,2,3,4,3]],
+    Bayati:  [[1,2,3,2,1,2,4,3],[1,2,3,3,2,1,2,4]],
+    Hijaz:   [[1,2,3,2,1,2,4,3],[1,2,3,2,3,4,3,2]],
+    Nahawand:[[1,2,3,2,1,2,4,3],[1,3,2,1,2,3,4,3]],
+    Kurd:    [[1,2,3,2,1,2,4,3],[1,2,3,3,2,1,2,4]]
+  };
+  const jinsSel = document.getElementById('jins');
+  const motifSel = document.getElementById('motif');
+  function refreshMotifs(){ motifSel.innerHTML=''; (MOTIFS[jinsSel.value]||[]).forEach((m,i)=>{ const o=document.createElement('option'); o.value=i; o.textContent=`Motif ${i+1}`; motifSel.appendChild(o); }); }
+  jinsSel.addEventListener('change', refreshMotifs); refreshMotifs();
+
+  // ---------- Timeline management ----------
+  const timelineEl = document.getElementById('timeline');
+  const degSel = document.getElementById('deg');
+  const barsSel = document.getElementById('bars');
+  const timeline = [];
+  document.getElementById('addBlock').addEventListener('click', ()=>{
+    const blk = { jins:jinsSel.value, deg:parseInt(degSel.value), motifIndex:parseInt(motifSel.value), bars:parseInt(barsSel.value) };
+    timeline.push(blk); drawTimeline();
+  });
+  document.getElementById('popBlock').addEventListener('click', ()=>{ timeline.pop(); drawTimeline(); });
+
+  function drawTimeline(){
+    timelineEl.innerHTML='';
+    timeline.forEach((b,idx)=>{
+      const div=document.createElement('div'); div.className='block';
+      div.innerHTML=`<div><b>${b.jins}</b> <span class="badge">${b.bars} bar(s)</span></div>
+                     <div class="meta">start deg ${b.deg} • motif ${b.motifIndex+1}</div>`;
+      timelineEl.appendChild(div);
+    });
+  }
+
+  // ---------- Audio ----------
+  let ctx=null, master=null, backGain=null, dumGain=null, takGain=null;
+  let droneGain=null, drone1=null, drone2=null;
+  function initAudio(){
+    if (ctx) return;
+    ctx = new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+    master = ctx.createGain(); master.gain.value = parseFloat(document.getElementById('vol').value); master.connect(ctx.destination);
+    backGain = ctx.createGain(); backGain.gain.value = 0.25; backGain.connect(master);
+    dumGain = ctx.createGain(); dumGain.gain.value=0.9; dumGain.connect(master);
+    takGain = ctx.createGain(); takGain.gain.value=0.8; takGain.connect(master);
+    // Drone voices
+    droneGain = ctx.createGain(); droneGain.gain.value=0; droneGain.connect(backGain);
+    drone1 = ctx.createOscillator(); drone1.type='triangle'; drone1.connect(droneGain);
+    drone2 = ctx.createOscillator(); drone2.type='sawtooth'; drone2.connect(droneGain);
+    const now = ctx.currentTime+0.03; drone1.start(now); drone2.start(now);
+    // small noise buffer for Taks
+    buildNoise();
+  }
+  let noiseBuf=null;
+  function buildNoise(){
+    const len = (ctx.sampleRate*0.5)|0;
+    noiseBuf = ctx.createBuffer(1,len,ctx.sampleRate);
+    const d=noiseBuf.getChannelData(0); for(let i=0;i<len;i++) d[i]=Math.random()*2-1;
+  }
+  function dum(t){
+    const o=ctx.createOscillator(); o.type='sine'; o.frequency.setValueAtTime(90,t); o.frequency.exponentialRampToValueAtTime(55,t+0.09);
+    const g=ctx.createGain(); g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(1.0,t+0.003); g.gain.exponentialRampToValueAtTime(0.0001,t+0.28);
+    o.connect(g).connect(dumGain); o.start(t); o.stop(t+0.3);
+  }
+  function tak(t){
+    const s=ctx.createBufferSource(); s.buffer=noiseBuf;
+    const hp=ctx.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=1800;
+    const g=ctx.createGain(); g.gain.setValueAtTime(0.0001,t); g.gain.linearRampToValueAtTime(0.9,t+0.002); g.gain.exponentialRampToValueAtTime(0.0001,t+0.13);
+    s.connect(hp).connect(g).connect(takGain); s.start(t); s.stop(t+0.14);
+  }
+  function pluck(t,f,dur=0.13,amp=0.35){
+    const g=ctx.createGain(); g.gain.value=0; const o=ctx.createOscillator(); o.type='triangle'; o.frequency.setValueAtTime(f,t);
+    const lp=ctx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=2200;
+    o.connect(lp).connect(g).connect(backGain);
+    g.gain.setValueAtTime(0.0001,t); g.gain.linearRampToValueAtTime(amp,t+0.01); g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.start(t); o.stop(t+dur+0.02);
+  }
+
+  function updateDrone(){
+    const maq=MAQAM[maqamSel.value]; const tonicMidi=noteToMidi(tonicSel.value);
+    const f1 = midiToFreq(tonicMidi)*centsToRatio(maq.cents[0]);
+    const fG = midiToFreq(tonicMidi + (maq.ghammaz-1)) * centsToRatio(maq.cents[maq.ghammaz-1]);
+    drone1.frequency.setTargetAtTime(f1, ctx.currentTime, 0.05);
+    drone2.frequency.setTargetAtTime(fG, ctx.currentTime, 0.05);
+    droneGain.gain.setTargetAtTime(document.getElementById('drone').checked?0.15:0.0, ctx.currentTime, 0.08);
+  }
+  ['drone','osti','vol','maqam','tonic'].forEach(id=>{
+    (document.getElementById(id)).addEventListener('input', ()=>{ if(ctx) { master.gain.value=parseFloat(document.getElementById('vol').value); updateDrone(); }});
+  });
+
+  // ---------- Scheduler ----------
+  let isPlaying=false, timer=null, nextTime=0, pulseIdx=0;
+  function secondsPerEighth(){ const bpm=parseFloat(document.getElementById('bpm').value); return (60/bpm)/2; }
+
+  function play(){
+    if (isPlaying) return;
+    initAudio(); ctx.resume(); updateDrone();
+    const iq=IQAAT[parseInt(iqaaSel.value)];
+    const sec8=secondsPerEighth();
+    isPlaying=true; pulseIdx=0; nextTime = ctx.currentTime+0.2;
+    const seq = buildNoteSequence(iq); // array of {tPulse, freq, amp}
+    function tick(){
+      while(nextTime < ctx.currentTime + 0.25){
+        // Perc grid for feel
+        const tok = iq.pattern[pulseIdx % iq.pulses];
+        if (tok==='D') dum(nextTime); if (tok==='T') tak(nextTime);
+        // render notes scheduled on this pulse
+        for (const ev of seq){
+          if (ev.tPulse === pulseIdx) pluck(nextTime, ev.freq, 0.12, ev.amp);
+        }
+        nextTime += sec8; pulseIdx++;
+      }
+      if (isPlaying) timer = setTimeout(tick, 25);
+    }
+    tick();
+  }
+  function stop(){ isPlaying=false; clearTimeout(timer); }
+
+  function buildNoteSequence(iq){
+    const result=[]; if (timeline.length===0) return result;
+    const tonicMidi=noteToMidi(tonicSel.value); const maq=MAQAM[maqamSel.value];
+    const barsTotal = timeline.reduce((a,b)=>a+b.bars,0);
+    let tPulse=0;
+    timeline.forEach(block=>{
+      const motif = MOTIFS[block.jins][block.motifIndex];
+      const degStart = block.deg; // 1/4/5, we map 1..4 pattern relative to this
+      for (let b=0;b<block.bars;b++){
+        for (let i=0;i<iq.pulses;i++){
+          // place 8 motif steps per bar on eighths:
+          const step = motif[i % motif.length]; // 1..4 within lower jins
+          const degree = degStart + (step-1);   // absolute degree within octave
+          const cents = maq.cents[(degree-1)%maq.cents.length];
+          const midi = tonicMidi + (degree-1);
+          const freq = midiToFreq(midi)*centsToRatio(cents);
+          // Accent mapping: Dum/Tak pulses get more amp
+          const tok = iq.pattern[i];
+          const amp = tok==='D' ? 0.42 : tok==='T' ? 0.32 : 0.26;
+          result.push({tPulse: tPulse+i, freq, amp});
+        }
+        tPulse += iq.pulses;
+      }
+    });
+    return result;
+  }
+
+  document.getElementById('playBtn').addEventListener('click', play);
+  document.getElementById('stopBtn').addEventListener('click', stop);
+})();
+</script>
+</body>
+</html>

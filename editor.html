@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Note Editor & Iqaʿ Detector</title>
+<style>
+  body{margin:0;font-family:system-ui,Segoe UI,Roboto,Inter,sans-serif;background:#0f1115;color:#e8eaf0}
+  header{padding:16px 20px;border-bottom:1px solid #293042;background:#131722;position:sticky;top:0}
+  h1{margin:0;font-size:18px}
+  .wrap{max-width:1100px;margin:18px auto;padding:0 16px 64px}
+  .panel{background:#171a21;border:1px solid #2b3244;border-radius:12px;padding:14px;margin-bottom:14px}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0}
+  select,input,button{border-radius:8px;border:1px solid #2b3244;background:#0d1017;color:#e8eaf0;padding:8px 10px}
+  button{background:#44c0ff;color:#00101a;border:0;font-weight:600;cursor:pointer}
+  button.secondary{background:#2a3344;color:#e8eaf0}
+  canvas{background:#0c1018;border:1px solid #2b3244;border-radius:10px}
+  .small{font-size:12px;color:#9aa2b2}
+  .pill{font-size:11px;border:1px solid #2b3244;border-radius:999px;padding:2px 8px}
+  table{width:100%;border-collapse:collapse;margin-top:8px;font-size:12px}
+  td,th{border-bottom:1px solid #2b3244;padding:6px 8px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Note Editor & Iqaʿ Detector</h1>
+  <div class="small">Add notes on a grid/staff. Detect which iqaʿ your accents best match and how to correct.</div>
+</header>
+
+<div class="wrap">
+  <div class="panel">
+    <div class="row">
+      <a href="index.html"><button class="secondary">← Back to Metronome</button></a>
+      <button id="play">Play</button>
+      <button id="stop" class="secondary">Stop</button>
+      <label>BPM <input id="bpm" type="number" value="92" min="20" max="220"></label>
+      <label>Bars
+        <select id="bars"><option>1</option><option selected>2</option><option>4</option></select>
+      </label>
+      <label>Time Sig
+        <select id="timesig">
+          <option value="4/4" selected>4/4</option>
+          <option value="2/4">2/4</option>
+          <option value="10/8">10/8</option>
+          <option value="8/4">8/4</option>
+        </select>
+      </label>
+      <span class="pill">Grid: 1/16</span>
+    </div>
+    <div class="row">
+      <label>Instrument
+        <select id="inst"><option>Oud‑like Pluck</option></select>
+      </label>
+      <label>Tonic
+        <select id="tonic"></select>
+      </label>
+      <label>Maqām
+        <select id="maqam"><option>Rast</option><option>Bayati</option><option>Hijaz</option><option>Nahawand</option><option>Kurd</option></select>
+      </label>
+      <label>Drone <input type="checkbox" id="drone" checked></label>
+      <label>Volume <input type="range" id="vol" min="0" max="1" step="0.01" value="0.7"></label>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <canvas id="staff" width="1024" height="280"></canvas>
+    </div>
+    <div class="small">Click anywhere on the staff to add a note at the nearest 1/16. Use keys: <b>1=1/16</b>, <b>2=1/8</b>, <b>3=dot 1/8</b>, <b>4=1/4</b>, <b>5=dot 1/4</b>, <b>6=1/2</b>. Press <b>Delete</b> to remove the nearest note. Hold <b>Shift</b> when clicking to toggle <b>accent</b> (stronger attack).</div>
+    <table id="noteTable"><thead><tr><th>#</th><th>Bar</th><th>Pulse(1/16)</th><th>Pitch</th><th>Dur(1/16)</th><th>Accent</th></tr></thead><tbody></tbody></table>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <button id="detect">Detect Iqaʿ</button>
+      <span id="result" class="small"></span>
+    </div>
+    <div id="suggestions" class="small"></div>
+  </div>
+
+  <div class="panel small">
+    <b>How detection works (plain English):</b> We quantize your **note onsets** to the **8th‑note pulse grid** of the chosen meter (4/4→8 pulses, 2/4→4, 10/8→10, 8/4→16). We compute a **salience** per pulse (longer durations & accents weigh more). We compare that vector to canonical **iqaʿ prototypes** (D/T/–, weighted 2/1/0) using **cosine similarity** and report the top match. This is a standard rhythm‑as‑pattern template match. :contentReference[oaicite:3]{index=3}
+  </div>
+</div>
+
+<script>
+(() => {
+  // --- Audio basics ---
+  const TONICS = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+  const tonicSel = document.getElementById('tonic'); TONICS.forEach(n=>{const o=document.createElement('option');o.textContent=n;tonicSel.appendChild(o);}); tonicSel.value='D';
+  const MAQAM = {
+    'Rast':   { cents:[0,200,350,500,700,900,1050,1200], ghammaz:5 },
+    'Bayati': { cents:[0,150,300,500,700,1000,1100,1200], ghammaz:4 },
+    'Hijaz':  { cents:[0,100,400,500,700,800,1100,1200],  ghammaz:4 },
+    'Nahawand':{cents:[0,200,300,500,700,800,1000,1200],  ghammaz:5 },
+    'Kurd':   { cents:[0,100,300,500,700,800,1000,1200],  ghammaz:4 }
+  };
+  function midiToFreq(m){return 440*Math.pow(2,(m-69)/12);}
+  function centsToRatio(c){return Math.pow(2,c/1200);}
+  function noteToMidi(n){const map={'C':0,'C#':1,'Db':1,'D':2,'D#':3,'Eb':3,'E':4,'F':5,'F#':6,'Gb':6,'G':7,'G#':8,'Ab':8,'A':9,'A#':10,'Bb':10,'B':11};return 60+(map[n]??0);}
+  let ctx=null, master=null, backGain=null, droneGain=null, o1=null,o2=null;
+  function initAudio(){ if(ctx) return;
+    ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+    master=ctx.createGain(); master.gain.value=parseFloat(document.getElementById('vol').value); master.connect(ctx.destination);
+    backGain=ctx.createGain(); backGain.gain.value=0.35; backGain.connect(master);
+    droneGain=ctx.createGain(); droneGain.gain.value=0; droneGain.connect(backGain);
+    o1=ctx.createOscillator(); o1.type='triangle'; o1.connect(droneGain);
+    o2=ctx.createOscillator(); o2.type='sawtooth'; o2.connect(droneGain);
+    const now=ctx.currentTime+0.02; o1.start(now); o2.start(now);
+  }
+  function updateDrone(){
+    if(!ctx) return; const maq=MAQAM[document.getElementById('maqam').value]; const tm=noteToMidi(tonicSel.value);
+    const f1=midiToFreq(tm)*centsToRatio(maq.cents[0]); const fG=midiToFreq(tm+(maq.ghammaz-1))*centsToRatio(maq.cents[maq.ghammaz-1]);
+    o1.frequency.setTargetAtTime(f1,ctx.currentTime,0.05); o2.frequency.setTargetAtTime(fG,ctx.currentTime,0.05);
+    droneGain.gain.setTargetAtTime(document.getElementById('drone').checked?0.15:0.0,ctx.currentTime,0.08);
+  }
+  ['vol','maqam','tonic','drone'].forEach(id=>document.getElementById(id).addEventListener('input',()=>{if(ctx){master.gain.value=parseFloat(document.getElementById('vol').value);updateDrone();}}));
+
+  function pluck(t,f,dur=0.14,amp=0.42){
+    const g=ctx.createGain(); g.gain.value=0; const o=ctx.createOscillator(); o.type='triangle'; o.frequency.setValueAtTime(f,t);
+    const lp=ctx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=2200; o.connect(lp).connect(g).connect(backGain);
+    g.gain.setValueAtTime(0.0001,t); g.gain.linearRampToValueAtTime(amp,t+0.01); g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.start(t); o.stop(t+dur+0.02);
+  }
+
+  // --- Iqaʿ prototypes (same pulse logic as metronome) ---
+  const IQAAT = [
+    {id:'maqsum', name:'Maqsūm', meter:'4/4', pulses:8, pattern:['D','T','-','T','D','-','T','-']},
+    {id:'saidi', name:'Sa‘īdī', meter:'4/4', pulses:8, pattern:['D','T','-','D','D','-','T','-']},
+    {id:'baladi', name:'Baladī', meter:'4/4', pulses:8, pattern:['D','D','-','T','D','-','T','-']},
+    {id:'wahda', name:'Wahda', meter:'4/4', pulses:8, pattern:['D','-','-','T','-','-','T','-']},
+    {id:'malfuf', name:'Malfūf', meter:'2/4', pulses:4, pattern:['D','T','T','-']},
+    {id:'ayyub',  name:'Ayyūb',  meter:'2/4', pulses:4, pattern:['D','-','D','T']},
+    {id:'masmudi',name:'Masmūdī Kabīr', meter:'8/4', pulses:16, pattern:['D','-','D','-','-','-','T','-','D','-','-','-','T','-','T','-']},
+    {id:'samai',  name:'Samā‘ī Thaqīl', meter:'10/8', pulses:10, pattern:['D','-','-','T','-','D','D','T','-','-']}
+  ];
+  function protoWeights(p){ return p.pattern.map(x=>x==='D'?2: x==='T'?1: 0); }
+
+  // --- Grid/staff editor state ---
+  const staff = document.getElementById('staff'); const g=staff.getContext('2d');
+  const barsSel=document.getElementById('bars'); const tsSel=document.getElementById('timesig');
+  let notes=[]; // {t16: global 1/16 index, pitch: midi, dur16, accent:boolean}
+  let cursorDur=1; // 1/16 default
+  function secPer16(){ const bpm=parseFloat(document.getElementById('bpm').value); return (60/bpm)/4; }
+
+  // staff geometry
+  const left=40, top=40, height=200;
+  function drawStaff(){
+    g.clearRect(0,0,staff.width,staff.height);
+    // staff lines (treble-ish)
+    for(let i=0;i<5;i++){ const y=top+ i*18; g.strokeStyle='#2b3244'; g.beginPath(); g.moveTo(left,y); g.lineTo(staff.width-20,y); g.stroke(); }
+    // bar grid (1/16)
+    const bars=parseInt(barsSel.value); const ts=tsSel.value;
+    const pulses = ts==='4/4'? 8: ts==='2/4'? 4: ts==='10/8'? 10: 16; // 8th pulses per bar
+    const pxPer16 = (staff.width-80)/(bars*16);
+    for(let b=0;b<bars;b++){
+      const xBar = left + b*16*pxPer16;
+      // bar line
+      g.strokeStyle='#3b455c'; g.beginPath(); g.moveTo(xBar, top-18); g.lineTo(xBar, top+4*18); g.stroke();
+      for(let i=0;i<16;i++){
+        const x = left + (b*16 + i)*pxPer16;
+        g.strokeStyle= (i%4===0)?'#39435a':'#212838';
+        g.beginPath(); g.moveTo(x, top-10); g.lineTo(x, top+4*18+10); g.stroke();
+      }
+      // measure number
+      g.fillStyle='#9aa2b2'; g.fillText(b+1, xBar+4, top-24);
+    }
+    // notes
+    notes.sort((a,b)=>a.t16-b.t16);
+    for(const n of notes){
+      const x = left + n.t16*pxPer16;
+      const y = pitchToY(n.pitch);
+      // note head
+      g.fillStyle = n.accent? '#a0ff4a' : '#e8eaf0';
+      g.beginPath(); g.ellipse(x, y, 6, 4.5, -0.3, 0, 2*Math.PI); g.fill();
+      // duration bar
+      g.strokeStyle='#4a90e2'; g.beginPath(); g.moveTo(x,y); g.lineTo(x+ n.dur16*pxPer16, y); g.stroke();
+    }
+    // legend
+    g.fillStyle='#9aa2b2';
+    g.fillText('Click to add note • Shift+Click toggles accent • Keys 1..6 change duration • Del removes nearest', left, top+4*18+35);
+  }
+  function pitchToY(midi){ // map C4..B5 to staff area
+    const steps = (midi-60); // semitones above C4
+    return top + 4*18 - steps*5; // crude visually clear spacing
+  }
+  function yToNearestPitch(y){
+    const steps = Math.round((top + 4*18 - y)/5);
+    return 60 + steps; // midi
+  }
+
+  // click handler
+  staff.addEventListener('click', (ev)=>{
+    const rect=staff.getBoundingClientRect(); const x=ev.clientX-rect.left; const y=ev.clientY-rect.top;
+    const bars=parseInt(barsSel.value);
+    const pxPer16=(staff.width-80)/(bars*16);
+    let t16 = Math.round((x - left)/pxPer16); t16 = Math.max(0, Math.min(bars*16-1, t16));
+    const pitch = yToNearestPitch(y);
+    const accent = ev.shiftKey;
+    notes.push({t16, pitch, dur16:cursorDur, accent});
+    refreshTable(); drawStaff();
+  });
+  // keyboard: change duration / delete nearest
+  document.addEventListener('keydown', (e)=>{
+    if('123456'.includes(e.key)){
+      cursorDur = ({'1':1,'2':2,'3':3,'4':4,'5':6,'6':8})[e.key]; // 1/16,1/8,3/16,1/4,3/8,1/2
+      drawStaff();
+    } else if(e.key==='Delete'){
+      if(notes.length===0) return;
+      const mx = getMouseLikeX(); if(mx==null){ notes.pop(); }
+      else { // remove nearest to the "last click" x if any
+        const bars=parseInt(barsSel.value); const pxPer16=(staff.width-80)/(bars*16);
+        const idx=notes.reduce((best,i,ii)=>{ const dx=Math.abs((i.t16*pxPer16)-mx); return dx<(best.dx??1e9)?{dx,ii}:{dx:(best.dx??1e9),ii:best.ii}; },{}).ii;
+        notes.splice(idx,1);
+      }
+      refreshTable(); drawStaff();
+    }
+  });
+  let lastMouseX=null; staff.addEventListener('mousemove', (ev)=>{const r=staff.getBoundingClientRect(); lastMouseX=ev.clientX-r.left;}); function getMouseLikeX(){return lastMouseX;}
+
+  // note table
+  const tbody=document.querySelector('#noteTable tbody');
+  function refreshTable(){
+    tbody.innerHTML=''; notes.forEach((n,i)=>{ const tr=document.createElement('tr'); const bar=Math.floor(n.t16/16)+1; const p=n.t16%16;
+      tr.innerHTML = `<td>${i+1}</td><td>${bar}</td><td>${p}</td><td>MIDI ${n.pitch}</td><td>${n.dur16}</td><td>${n.accent?'✓':''}</td>`;
+      tbody.appendChild(tr);
+    });
+  }
+
+  // redraw on UI change
+  [barsSel, tsSel].forEach(el=>el.addEventListener('change', ()=>{notes=[]; refreshTable(); drawStaff();}));
+  drawStaff();
+
+  // --- Playback over the grid (ignores iqaʿ; just plays your notes) ---
+  let playing=false, timer=null, nextTime=0, playIdx=0;
+  function play(){
+    initAudio(); ctx.resume(); updateDrone();
+    if(notes.length===0){ return; }
+    playing=true; nextTime=ctx.currentTime+0.2; playIdx=0;
+    notes.sort((a,b)=>a.t16-b.t16);
+    const sp16=secPer16();
+    function tick(){
+      while(nextTime < ctx.currentTime+0.25){
+        // schedule any notes whose t16 equals playIdx
+        for(const n of notes){ if(n.t16===playIdx){
+          const tm=noteToMidi(tonicSel.value); const maq=MAQAM[document.getElementById('maqam').value];
+          // Map raw MIDI to near-scale by snapping to closest degree (keep simple): just use its absolute frequency
+          const freq = midiToFreq(n.pitch);
+          const amp = n.accent?0.55:0.42;
+          pluck(nextTime, freq, n.dur16*sp16*0.9, amp);
+        }}
+        nextTime += sp16; playIdx++;
+        if(playIdx > (parseInt(barsSel.value)*16 + 4)) { playing=false; break; }
+      }
+      if(playing) timer=setTimeout(tick, 25);
+    }
+    tick();
+  }
+  function stop(){ playing=false; clearTimeout(timer); }
+
+  document.getElementById('play').addEventListener('click', play);
+  document.getElementById('stop').addEventListener('click', stop);
+
+  // --- Iqaʿ detection & suggestions ---
+  document.getElementById('detect').addEventListener('click', ()=>{
+    const ts=tsSel.value; const pulses = ts==='4/4'?8: ts==='2/4'?4: ts==='10/8'?10:16;
+    // Build 8th-pulse salience: group each 2 of our 1/16 steps into one pulse
+    const bars=parseInt(barsSel.value); const totalPulses=bars*pulses;
+    const sal=new Array(totalPulses).fill(0);
+    for(const n of notes){
+      const pulse = Math.floor((n.t16 % 16) / 2); // 0..7 per bar
+      const bar   = Math.floor(n.t16/16);
+      const idx = bar*pulses + Math.min(pulse, pulses-1);
+      const durWeight = n.dur16>=8?2.0 : n.dur16>=6?1.8 : n.dur16>=4?1.5 : n.dur16>=3?1.3 : n.dur16>=2?1.1 : 1.0;
+      const accentW = n.accent?0.6:0.0;
+      sal[idx] += 1.0 + accentW + 0.15*durWeight; // additive; subdivisions still contribute
+    }
+    // Average per bar → single prototype-length vector
+    const barAvg = new Array(pulses).fill(0);
+    for(let p=0;p<totalPulses;p++){ barAvg[p%pulses] += sal[p]; }
+    for(let i=0;i<pulses;i++){ barAvg[i] /= bars; }
+
+    // Compare to prototypes of same meter
+    const cands = IQAAT.filter(q=>q.pulses===pulses);
+    let best=null;
+    for(const q of cands){
+      const proto = protoWeights(q);
+      const sim = cosine(barAvg, proto);
+      if(!best || sim>best.sim){ best={q, sim, proto}; }
+    }
+
+    const res = document.getElementById('result');
+    if(!best){ res.textContent='No matching iqaʿ for this meter.'; return; }
+    const name = `${best.q.name} (${best.q.meter})`;
+    res.textContent = `Closest iqaʿ: ${name}  •  similarity ${(best.sim*100).toFixed(1)}%`;
+
+    // Suggestions: pulses where prototype has D/T (>0) but your salience is low
+    const sugg = [];
+    for(let i=0;i<pulses;i++){
+      const need = best.proto[i]; // 2 for D, 1 for T
+      const have = barAvg[i] || 0;
+      const thr = need===2? 0.9 : 0.5;
+      if(have < thr && need>0){
+        const label = need===2? 'strong (Dum-like)' : 'light (Tak-like)';
+        sugg.push(`• Add or accent a ${label} hit on pulse ${i+1} of the bar.`);
+      }
+    }
+    if(sugg.length===0) document.getElementById('suggestions').innerHTML = 'Looks solid. Try adding ornamental subdivisions between Tak pulses for variety.';
+    else document.getElementById('suggestions').innerHTML = '<b>How to correct:</b><br>'+sugg.join('<br>');
+  });
+
+  function cosine(a,b){
+    let dot=0,na=0,nb=0; for(let i=0;i<a.length;i++){ dot+=a[i]*b[i]; na+=a[i]*a[i]; nb+=b[i]*b[i]; }
+    return (dot===0)?0 : dot/(Math.sqrt(na)*Math.sqrt(nb));
+  }
+
+  // re-draw on volume etc.
+  document.getElementById('vol').addEventListener('input',()=>{ if(ctx) master.gain.value=parseFloat(document.getElementById('vol').value); });
+
+})();
+</script>
+</body>
+</html>
