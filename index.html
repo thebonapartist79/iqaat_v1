@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Iqaʿāt Metronome & Backing</title>
+  <style>
+    :root{
+      --bg:#0f1115; --panel:#171a21; --ink:#e8eaf0; --sub:#9aa2b2; --accent:#4ac0ff;
+      --accent2:#a0ff4a; --warn:#ffb04a; --muted:#2b2f3a; --good:#51d88a; --bad:#ff6b6b;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Inter, sans-serif;
+      background:linear-gradient(180deg,#0f1115 0%, #121520 100%); color:var(--ink);
+    }
+    header{
+      padding:20px 24px; border-bottom:1px solid var(--muted); background:rgba(0,0,0,.25);
+      position: sticky; top:0; backdrop-filter: blur(6px);
+    }
+    h1{margin:0 0 6px 0; font-size:20px}
+    .sub{color:var(--sub); font-size:12px}
+    main{max-width:1100px; margin:24px auto; padding:0 16px 48px}
+    .grid{display:grid; grid-template-columns: 1.2fr 1fr; gap:18px}
+    .panel{background:var(--panel); border:1px solid var(--muted); border-radius:12px; padding:16px;}
+    .panel h2{font-size:16px; margin:0 0 12px}
+    .row{display:flex; gap:12px; align-items:center; margin:10px 0; flex-wrap:wrap}
+    label{font-size:13px; color:var(--sub)}
+    input[type=number], select, input[type=text]{
+      background:#0d0f14; color:var(--ink); border:1px solid var(--muted);
+      border-radius:8px; padding:8px 10px; font-size:14px; min-width:80px;
+    }
+    input[type=range]{width:220px}
+    button{
+      background:var(--accent); color:#001018; border:0; border-radius:999px;
+      font-weight:600; padding:10px 16px; cursor:pointer;
+    }
+    button.secondary{ background:#27313f; color:var(--ink); }
+    button.warn{ background:var(--warn); color:#2a1200; }
+    .steps{display:grid; gap:6px; margin-top:8px}
+    .step{
+      background:#0c0f14; border:1px solid #232838; border-radius:6px; padding:8px 0;
+      text-align:center; font-weight:600; color:#9fb6d1; position:relative;
+    }
+    .step.hit-d{color:#aaf2ff; border-color:#2f6b86}
+    .step.hit-t{color:#d9ffb3; border-color:#4a6b2f}
+    .step.rest{color:#6b7280}
+    .step.active{outline:2px solid var(--accent2); box-shadow:0 0 0 3px rgba(160,255,74,.15)}
+    .group-mark{position:absolute; right:-3px; top:-10px; font-size:10px; color:#7c8596}
+    .legend{display:flex; gap:10px; font-size:12px; color:var(--sub); margin-top:8px}
+    .pill{padding:2px 8px; border-radius:999px; border:1px solid var(--muted)}
+    .small{font-size:12px}
+    .footer-note{color:var(--sub); font-size:12px; margin-top:12px}
+    .kbd{font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+         font-size:12px; background:#0d0f14; border:1px solid var(--muted); padding:2px 6px; border-radius:6px;}
+    .split{display:grid; grid-template-columns: 1fr 1fr; gap:12px}
+    .hidden{display:none}
+  </style>
+</head>
+<body>
+<header>
+  <h1>Iqaʿāt Metronome & Backing</h1>
+  <div class="sub">Practice authentic Arabic rhythmic cycles with precise timing, “dum/tak” synthesis, and optional maqām‑friendly backing.</div>
+</header>
+
+<main class="grid">
+  <!-- LEFT: Transport & Pattern -->
+  <section class="panel">
+    <h2>Transport & Pattern</h2>
+    <div class="row">
+      <button id="startBtn">Start</button>
+      <button id="stopBtn" class="secondary">Stop</button>
+      <button id="tapBtn" class="secondary">Tap Tempo</button>
+      <span class="sub">Tap 4–8 times</span>
+    </div>
+    <div class="row">
+      <label for="iqaaSel">Iqaʿ:</label>
+      <select id="iqaaSel"></select>
+
+      <label for="bpm">BPM:</label>
+      <input id="bpm" type="number" value="92" min="20" max="240" />
+      <input id="bpmRange" type="range" min="20" max="240" value="92" />
+      <span class="sub">Quarter‑note BPM</span>
+    </div>
+
+    <div class="row">
+      <label for="swing">Humanize (ms):</label>
+      <input id="humanize" type="number" value="0" min="0" max="25" />
+      <label for="shuffle">Swing % (8th):</label>
+      <input id="swing" type="number" value="0" min="0" max="60" />
+    </div>
+
+    <div class="row">
+      <label>Mix:</label>
+      <span>Dum</span><input id="dumVol" type="range" min="0" max="1" step="0.01" value="0.9" />
+      <span>Tak</span><input id="takVol" type="range" min="0" max="1" step="0.01" value="0.8" />
+      <span>Accent 1</span><input id="accentVol" type="range" min="0" max="1" step="0.01" value="1.0" />
+    </div>
+
+    <div class="legend">
+      <span class="pill">D = Dum (low)</span>
+      <span class="pill">T = Tak (high)</span>
+      <span class="pill">– = rest</span>
+    </div>
+
+    <div id="steps" class="steps"></div>
+    <div id="meterLabel" class="footer-note"></div>
+  </section>
+
+  <!-- RIGHT: Backing & Custom -->
+  <section class="panel">
+    <h2>Backing (optional)</h2>
+    <div class="row">
+      <label><input type="checkbox" id="enableDrone" checked/> Drone (tonic + fifth)</label>
+      <label><input type="checkbox" id="enableOstinato"/> Ostinato (light maqām phrase)</label>
+    </div>
+    <div class="row">
+      <label for="maqamSel">Maqām:</label>
+      <select id="maqamSel">
+        <option>Rast</option>
+        <option>Bayati</option>
+        <option>Hijaz</option>
+        <option>Nahawand</option>
+        <option>Kurd</option>
+      </select>
+      <label for="tonicSel">Tonic:</label>
+      <select id="tonicSel"></select>
+      <label for="backingVol">Backing Vol</label>
+      <input id="backingVol" type="range" min="0" max="1" step="0.01" value="0.25"/>
+    </div>
+
+    <div class="row">
+      <label for="ostRate">Ostinato Rate:</label>
+      <select id="ostRate">
+        <option value="1">Every 1 measure</option>
+        <option value="2">Every 2 measures</option>
+        <option value="4" selected>Every 4 measures</option>
+      </select>
+      <label for="ostComplexity">Notes / Bar:</label>
+      <input id="ostComplexity" type="number" min="2" max="8" value="4" />
+    </div>
+
+    <hr class="row" style="border-color:var(--muted); width:100%" />
+
+    <h2>Custom iqaʿ</h2>
+    <div class="row split">
+      <div>
+        <label>Time signature</label>
+        <select id="tsSel">
+          <option value="4/4">4/4</option>
+          <option value="2/4">2/4</option>
+          <option value="8/4">8/4</option>
+          <option value="10/8">10/8</option>
+        </select>
+      </div>
+      <div>
+        <label>Pulses (per measure)</label>
+        <input id="pulseInput" type="number" min="3" max="32" value="8"/>
+      </div>
+    </div>
+    <div class="row">
+      <label>Pattern (e.g., <span class="kbd">D T - T D - T -</span>)</label>
+      <input id="patInput" type="text" style="flex:1" placeholder="D T - T D - T -" />
+      <button id="loadCustom" class="secondary">Load</button>
+    </div>
+    <div class="footer-note">
+      Hint: **8 pulses** for 4/4, **4** for 2/4, **16** for 8/4, **10** for 10/8. Groups are auto‑shown.
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  // ---------------------------
+  // Rhythm data (encoded to MaqamWorld's canonical patterns)
+  // ---------------------------
+
+  // Each entry: pulses = number of 8th-note pulses per measure.
+  // pattern as array of tokens: 'D', 'T', '-'
+  const IQAAT = [
+    {
+      id: 'maqsum',
+      name: "Maqsūm",
+      meter: "4/4",
+      pulses: 8,
+      groups: [4,4],
+      pattern: ['D','T','-','T','D','-','T','-'], // per MaqamWorld diagram
+      src: 'maqsum'
+    },
+    {
+      id: 'saidi',
+      name: "Sa‘īdī",
+      meter: "4/4",
+      pulses: 8,
+      groups: [4,4],
+      pattern: ['D','T','-','D','D','-','T','-'],
+      src: 'saidi'
+    },
+    {
+      id: 'baladi',
+      name: "Baladī (Masmūdī Saghīr)",
+      meter: "4/4",
+      pulses: 8,
+      groups: [4,4],
+      pattern: ['D','D','-','T','D','-','T','-'],
+      src: 'baladi'
+    },
+    {
+      id: 'wahda',
+      name: "Wahda",
+      meter: "4/4",
+      pulses: 8,
+      groups: [4,4],
+      pattern: ['D','-','-','T','-','-','T','-'],
+      src: 'wahda'
+    },
+    {
+      id: 'malfuf',
+      name: "Malfūf (Laff)",
+      meter: "2/4",
+      pulses: 4,
+      groups: [2,2],
+      // Typical: D on 1, T on & of 1, T on 2, rest on & : D T T -
+      pattern: ['D','T','T','-'],
+      src: 'malfuf'
+    },
+    {
+      id: 'ayyub',
+      name: "Ayyūb (Zār)",
+      meter: "2/4",
+      pulses: 4,
+      groups: [2,2],
+      // Per diagram: D s D T -> D - D T in an 8th grid
+      pattern: ['D','-','D','T'],
+      src: 'ayyub'
+    },
+    {
+      id: 'masmudi_kabir',
+      name: "Masmūdī Kabīr",
+      meter: "8/4",
+      pulses: 16,
+      groups: [8,8],
+      // Expand MaqamWorld quarter-note layout to 8th-note grid:
+      // D D s T | D s T T  (quarters) =>
+      // D - D - - - T - | D - - - T - T -
+      pattern: ['D','-','D','-','-','-','T','-','D','-','-','-','T','-','T','-'],
+      src: 'masmudi_kabir'
+    },
+    {
+      id: 'ciftetelli',
+      name: "Çiftetelli",
+      meter: "8/4",
+      pulses: 16,
+      groups: [8,8],
+      // D T T T T | D D T s (quarters) -> 8th mapping:
+      // D - T - T - T - | T - D - D - T - (last quarter rest -> we'll leave last 8th as rest)
+      // To keep hits aligned, we model: D - T - T - T - D - D - T - - -
+      pattern: ['D','-','T','-','T','-','T','-','D','-','D','-','T','-','-','-'],
+      src: 'ciftetelli'
+    },
+    {
+      id: 'samai_thaqil',
+      name: "Samā‘ī Thaqīl",
+      meter: "10/8",
+      pulses: 10,
+      groups: [3,2,2,3],
+      // Per diagram: D s s | T s | D D T s s -> D - - T - D D T - -
+      pattern: ['D','-','-','T','-','D','D','T','-','-'],
+      src: 'samai_thaqil'
+    }
+    // Jurjina intentionally omitted in v1 due to common variants; can add later with user choice of variant.
+  ];
+
+  // ---------------------------
+  // Backing: maqam approximations (just enough for practice)
+  // ---------------------------
+  // Neutral/half-flat approximated as +/- 50 cents; practical for browser practice (not a prescriptive intonation model).
+  const MAQAM_DEFS = {
+    'Rast':  [0, 200, 350, 500, 700, 900, 1050, 1200],
+    'Bayati':[0, 150, 300, 500, 700, 1000, 1100, 1200],
+    'Hijaz': [0, 100, 400, 500, 700, 800, 1100, 1200],
+    'Nahawand':[0, 200, 300, 500, 700, 800, 1000, 1200],
+    'Kurd':  [0, 100, 300, 500, 700, 800, 1000, 1200]
+  };
+
+  const TONICS = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+  function noteToMIDINumber(name){ // simple 4th octave center
+    // parse like "C", "F#", etc.; default octave 4
+    const map = {'C':0,'C#':1,'Db':1,'D':2,'D#':3,'Eb':3,'E':4,'F':5,'F#':6,'Gb':6,'G':7,'G#':8,'Ab':8,'A':9,'A#':10,'Bb':10,'B':11};
+    return 60 + (map[name] ?? 0) - 0; // C4 = 60
+  }
+  function midiToFreq(m){ return 440 * Math.pow(2, (m-69)/12); }
+  function centsToRatio(c){ return Math.pow(2, c/1200); }
+
+  // ---------------------------
+  // Web Audio setup
+  // ---------------------------
+  let audioCtx = null;
+  let masterGain, dumGain, takGain, backingGain;
+  let timerID = null, isRunning = false;
+  let scheduleAheadTime = 0.25; // seconds
+  let lookahead = 25; // ms
+  let nextNoteTime = 0;
+  let currentPulse = 0;
+  let currentPattern = IQAAT[0];
+  let measureCount = 0;
+
+  // Visuals
+  const stepsEl = document.getElementById('steps');
+  const meterLabel = document.getElementById('meterLabel');
+
+  // Controls
+  const startBtn = document.getElementById('startBtn');
+  const stopBtn  = document.getElementById('stopBtn');
+  const tapBtn   = document.getElementById('tapBtn');
+  const iqaaSel  = document.getElementById('iqaaSel');
+  const bpmEl    = document.getElementById('bpm');
+  const bpmRange = document.getElementById('bpmRange');
+  const humanizeEl = document.getElementById('humanize');
+  const swingEl    = document.getElementById('swing');
+  const dumVolEl = document.getElementById('dumVol');
+  const takVolEl = document.getElementById('takVol');
+  const accentVolEl = document.getElementById('accentVol');
+
+  const enableDrone = document.getElementById('enableDrone');
+  const enableOstinato = document.getElementById('enableOstinato');
+  const maqamSel = document.getElementById('maqamSel');
+  const tonicSel = document.getElementById('tonicSel');
+  const backingVolEl = document.getElementById('backingVol');
+  const ostRateEl = document.getElementById('ostRate');
+  const ostComplexityEl = document.getElementById('ostComplexity');
+
+  const tsSel = document.getElementById('tsSel');
+  const pulseInput = document.getElementById('pulseInput');
+  const patInput = document.getElementById('patInput');
+  const loadCustomBtn = document.getElementById('loadCustom');
+
+  // Populate selects
+  IQAAT.forEach((q,i)=>{
+    const o = document.createElement('option');
+    o.value = i; o.textContent = `${q.name} (${q.meter})`;
+    iqaaSel.appendChild(o);
+  });
+  TONICS.forEach(n=>{
+    const o = document.createElement('option');
+    o.textContent = n; tonicSel.appendChild(o);
+  });
+  tonicSel.value = 'D'; // common tonic for Bayati/Hijaz practice
+
+  function initAudio(){
+    if (audioCtx) return;
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    masterGain = audioCtx.createGain(); masterGain.gain.value = 0.9; masterGain.connect(audioCtx.destination);
+    dumGain = audioCtx.createGain(); dumGain.gain.value = parseFloat(dumVolEl.value); dumGain.connect(masterGain);
+    takGain = audioCtx.createGain(); takGain.gain.value = parseFloat(takVolEl.value); takGain.connect(masterGain);
+    backingGain = audioCtx.createGain(); backingGain.gain.value = parseFloat(backingVolEl.value); backingGain.connect(masterGain);
+    // Build a looped noise buffer for Taks
+    buildNoiseBuffer();
+    buildDroneNodes(); // create nodes but keep silent until toggled
+  }
+
+  // Percussion synthesis
+  function scheduleDum(time){
+    // Short sine "kick"
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    const base = 80; // Hz
+    osc.type = 'sine'; osc.frequency.setValueAtTime(base, time);
+    // pitch drop
+    osc.frequency.exponentialRampToValueAtTime(55, time + 0.08);
+    g.gain.setValueAtTime(0.0001, time);
+    g.gain.exponentialRampToValueAtTime(1.0, time + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + 0.25);
+    osc.connect(g).connect(dumGain);
+    osc.start(time); osc.stop(time + 0.26);
+  }
+  let noiseBuffer = null;
+  function buildNoiseBuffer(){
+    const len = audioCtx.sampleRate * 0.5;
+    noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i=0;i<len;i++) data[i] = Math.random()*2-1;
+  }
+  function scheduleTak(time){
+    // Short filtered noise burst
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const hp = audioCtx.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = 1800;
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.0001, time);
+    g.gain.linearRampToValueAtTime(0.9, time + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + 0.12);
+    src.connect(hp).connect(g).connect(takGain);
+    src.start(time); src.stop(time + 0.13);
+  }
+
+  // Backing: drone + gentle ostinato
+  let droneOsc1=null, droneOsc2=null, droneGain=null;
+  function buildDroneNodes(){
+    droneGain = audioCtx.createGain(); droneGain.gain.value = 0.0; droneGain.connect(backingGain);
+    droneOsc1 = audioCtx.createOscillator(); droneOsc1.type = 'sawtooth';
+    droneOsc2 = audioCtx.createOscillator(); droneOsc2.type = 'triangle';
+    droneOsc1.connect(droneGain); droneOsc2.connect(droneGain);
+    const now = audioCtx.currentTime + 0.02;
+    droneOsc1.start(now); droneOsc2.start(now);
+  }
+  function updateDroneFreq(){
+    const tonic = tonicSel.value;
+    const tonicMidi = noteToMIDINumber(tonic);
+    const f1 = midiToFreq(tonicMidi);
+    const f5 = midiToFreq(tonicMidi+7);
+    droneOsc1.frequency.setTargetAtTime(f1, audioCtx.currentTime, 0.05);
+    droneOsc2.frequency.setTargetAtTime(f5, audioCtx.currentTime, 0.05);
+    const on = enableDrone.checked ? 0.15 : 0.0;
+    droneGain.gain.setTargetAtTime(on, audioCtx.currentTime, 0.08);
+  }
+
+  // Ostinato: schedule a handful of notes per N measures
+  function scheduleOstinatoMeasure(measureIndex, startTime, secondsPerPulse){
+    if (!enableOstinato.checked) return;
+    const maq = MAQAM_DEFS[maqamSel.value];
+    const tonicMidi = noteToMIDINumber(tonicSel.value);
+    const notesPerBar = Math.max(2, Math.min(8, parseInt(ostComplexityEl.value)));
+    const pulses = currentPattern.pulses;
+    for (let i=0;i<notesPerBar;i++){
+      const whenPulse = Math.floor((i*pulses)/notesPerBar);
+      const t = startTime + whenPulse * secondsPerPulse + (Math.random()*0.02);
+      // Choose degree mostly 0/1/4/5 with occasional 2/6
+      const pick = (i%4===0) ? 0 : (i%4===1) ? 4 : (i%4===2) ? 1 : 5;
+      const deg = (Math.random()<0.15) ? (Math.random()<0.5?2:6) : pick;
+      const cents = maq[deg];
+      const midi = tonicMidi + (deg>=4 ? deg-4+7 : deg); // crude mapping across octave
+      const f = midiToFreq(midi) * centsToRatio((cents%1200) - [0,200,400,500,700,900,1100,1200][deg%8]); // rough normalize
+      schedulePluck(t, f, 0.12);
+    }
+  }
+  function schedulePluck(time, freq, dur=0.15){
+    const g = audioCtx.createGain(); g.gain.value = 0.0;
+    const o = audioCtx.createOscillator(); o.type='triangle'; o.frequency.setValueAtTime(freq, time);
+    const lp = audioCtx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value = 2000;
+    o.connect(lp).connect(g).connect(backingGain);
+    g.gain.setValueAtTime(0.0001, time);
+    g.gain.linearRampToValueAtTime(0.35, time+0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, time+dur);
+    o.start(time); o.stop(time + dur + 0.02);
+  }
+
+  // ---------------------------
+  // Scheduler (look-ahead)
+  // ---------------------------
+  function getSecondsPerPulse(){
+    const bpm = parseFloat(bpmEl.value);
+    // pulses are 8th‑notes for 4/4 (8), 2/4 (4), 8/4 (16), and 10/8 (10)
+    // 1 quarter = 60/bpm sec; 1 eighth = half that:
+    const secPerEighth = (60.0 / bpm) / 2.0;
+    const swingPct = Math.max(0, Math.min(60, parseFloat(swingEl.value))) / 100;
+    return {secPerEighth, swingPct};
+  }
+
+  function scheduler(){
+    while (nextNoteTime < audioCtx.currentTime + scheduleAheadTime){
+      schedulePulse(currentPulse, nextNoteTime);
+      advancePulse();
+    }
+    timerID = setTimeout(scheduler, lookahead);
+  }
+
+  function schedulePulse(pulseIndex, time){
+    const token = currentPattern.pattern[pulseIndex];
+    const human = parseFloat(humanizeEl.value)||0;
+    const jitter = (human===0)?0: ( (Math.random()*2-1) * human / 1000 );
+    const when = Math.max(0, time + jitter);
+
+    // Accent on pulse 0 (downbeat) gets extra gain
+    const isAccent = (pulseIndex===0);
+    const accGain = parseFloat(accentVolEl.value);
+
+    if (token==='D'){
+      const orig = dumGain.gain.value; dumGain.gain.setValueAtTime(orig * (isAccent?accGain:1.0), when);
+      scheduleDum(when);
+      dumGain.gain.setValueAtTime(orig, when + 0.26);
+    } else if (token==='T'){
+      const orig = takGain.gain.value; takGain.gain.setValueAtTime(orig * (isAccent?accGain:1.0), when);
+      scheduleTak(when);
+      takGain.gain.setValueAtTime(orig, when + 0.13);
+    }
+
+    // Visual tick
+    markActive(pulseIndex, when);
+  }
+
+  function advancePulse(){
+    const {secPerEighth, swingPct} = getSecondsPerPulse();
+    const even = (currentPulse % 2)===0;
+    const swingOffset = (even? (1+swingPct) : (1-swingPct)) * secPerEighth;
+    nextNoteTime += swingOffset;
+    currentPulse++;
+    if (currentPulse >= currentPattern.pulses){
+      currentPulse = 0;
+      // Backing ostinato scheduling per measure
+      const sp = getSecondsPerPulse().secPerEighth;
+      const measureStart = nextNoteTime - currentPattern.pulses * sp;
+      const measuresPerOst = parseInt(ostRateEl.value);
+      if ((measureCount % measuresPerOst)===0) {
+        scheduleOstinatoMeasure(measureCount, measureStart, sp);
+      }
+      measureCount++;
+    }
+  }
+
+  // ---------------------------
+  // UI & visual grid
+  // ---------------------------
+  function rebuildGrid(){
+    stepsEl.innerHTML = '';
+    const p = currentPattern;
+    stepsEl.style.gridTemplateColumns = `repeat(${p.pulses}, 1fr)`;
+    for (let i=0;i<p.pulses;i++){
+      const div = document.createElement('div');
+      const token = p.pattern[i] || '-';
+      div.className = 'step ' + (token==='D'?'hit-d':token==='T'?'hit-t':'rest');
+      div.textContent = token;
+      // group markers
+      let acc = 0, gIndex = -1;
+      for (let g=0; g<p.groups.length; g++){
+        acc += p.groups[g];
+        if (acc===i+1){ gIndex=g; break; }
+      }
+      if (gIndex>=0){
+        const m = document.createElement('div');
+        m.className = 'group-mark'; m.textContent = '|';
+        div.appendChild(m);
+      }
+      stepsEl.appendChild(div);
+    }
+    meterLabel.textContent = `${p.name} — ${p.meter} — ${p.pulses} pulses (${p.groups.join('+')})`;
+  }
+
+  function markActive(index, when){
+    const kids = stepsEl.children;
+    const target = kids[index];
+    if (!target) return;
+    const delay = Math.max(0, (when - audioCtx.currentTime) * 1000);
+    setTimeout(()=>{
+      for (let i=0;i<kids.length;i++) kids[i].classList.remove('active');
+      target.classList.add('active');
+    }, delay);
+  }
+
+  // ---------------------------
+  // Event wiring
+  // ---------------------------
+  iqaaSel.addEventListener('change', ()=>{
+    currentPattern = IQAAT[parseInt(iqaaSel.value)];
+    rebuildGrid();
+  });
+
+  bpmEl.addEventListener('input', ()=>{ bpmRange.value = bpmEl.value; });
+  bpmRange.addEventListener('input', ()=>{ bpmEl.value = bpmRange.value; });
+
+  [dumVolEl, takVolEl, backingVolEl].forEach(el=>{
+    el.addEventListener('input', ()=>{
+      if (!audioCtx) return;
+      dumGain.gain.value = parseFloat(dumVolEl.value);
+      takGain.gain.value = parseFloat(takVolEl.value);
+      backingGain.gain.value = parseFloat(backingVolEl.value);
+    });
+  });
+
+  [enableDrone, enableOstinato, maqamSel, tonicSel].forEach(el=>{
+    el.addEventListener('change', ()=>{
+      if (!audioCtx) return;
+      updateDroneFreq();
+    });
+  });
+
+  loadCustomBtn.addEventListener('click', ()=>{
+    const ts = tsSel.value;
+    const pulses = Math.max(3, Math.min(32, parseInt(pulseInput.value)));
+    const toks = (patInput.value || '').trim().split(/\s+/).map(s=>s.toUpperCase());
+    // Basic validate
+    for (const t of toks){ if (!['D','T','-'].includes(t)) { alert('Pattern contains invalid tokens. Use D, T, or -'); return; } }
+    const groups = (ts==='4/4')?[4,4] : (ts==='2/4')?[2,2] : (ts==='8/4')?[8,8] : (ts==='10/8')?[3,2,2,3] : [pulses];
+    currentPattern = { id:'custom', name:'Custom', meter:ts, pulses, groups, pattern: toks.slice(0,pulses) };
+    iqaaSel.value = IQAAT.findIndex(x=>x.id==='__none__'); // no-op
+    rebuildGrid();
+  });
+
+  startBtn.addEventListener('click', async ()=>{
+    initAudio();
+    await audioCtx.resume();
+    // update drone now
+    updateDroneFreq();
+    if (!isRunning){
+      isRunning = true;
+      currentPulse = 0; measureCount = 0;
+      const {secPerEighth} = getSecondsPerPulse();
+      nextNoteTime = audioCtx.currentTime + 0.12;
+      scheduler();
+      startBtn.disabled = true; stopBtn.disabled = false;
+    }
+  });
+
+  stopBtn.addEventListener('click', ()=>{
+    if (!isRunning) return;
+    isRunning = false;
+    clearTimeout(timerID); timerID = null;
+    startBtn.disabled = false; stopBtn.disabled = true;
+    // Clear active marks
+    const kids = stepsEl.children; for (let i=0;i<kids.length;i++) kids[i].classList.remove('active');
+  });
+
+  // Tap tempo
+  const taps = [];
+  tapBtn.addEventListener('click', ()=>{
+    const now = performance.now();
+    taps.push(now);
+    if (taps.length>8) taps.shift();
+    if (taps.length>=3){
+      let sum=0, n=0;
+      for (let i=1;i<taps.length;i++){ sum += (taps[i]-taps[i-1]); n++; }
+      const avgMs = sum/n;
+      const bpm = Math.max(20, Math.min(240, 60000/avgMs));
+      bpmEl.value = bpm.toFixed(0); bpmRange.value = bpm.toFixed(0);
+    }
+  });
+
+  // Init
+  currentPattern = IQAAT[0];
+  rebuildGrid();
+})();
+</script>
+</body>
+</html>
